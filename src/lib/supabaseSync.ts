@@ -221,6 +221,7 @@ export async function pushToSupabase(
       log_date: lg.date,
       prompt: lg.prompt || '',
       note: lg.note || '',
+      rating: lg.rating != null ? Number(lg.rating) : null,
     })),
   );
   if (allLogs.length) {
@@ -229,7 +230,27 @@ export async function pushToSupabase(
       headers: getHeaders(cfg),
       body: JSON.stringify(normalizeBatchKeys(allLogs as unknown as Record<string, unknown>[])),
     });
-    if (!r2.ok) throw new Error(await r2.text());
+    if (!r2.ok) {
+      const errText = await r2.text();
+      if (/rating|column|schema cache/i.test(errText)) {
+        const legacyLogs: Omit<SupabaseLogRow, 'rating'>[] = allLogs.map((lg) => ({
+          id: lg.id,
+          user_id: lg.user_id,
+          item_id: lg.item_id,
+          log_date: lg.log_date,
+          prompt: lg.prompt,
+          note: lg.note,
+        }));
+        const r2Fallback = await fetch(`${cleanUrl}/rest/v1/media_logs?on_conflict=id`, {
+          method: 'POST',
+          headers: getHeaders(cfg),
+          body: JSON.stringify(normalizeBatchKeys(legacyLogs as unknown as Record<string, unknown>[])),
+        });
+        if (!r2Fallback.ok) throw new Error(await r2Fallback.text());
+      } else {
+        throw new Error(errText);
+      }
+    }
   }
   return {
     items: itemRows.length,
@@ -261,6 +282,7 @@ export async function pullFromSupabase(cfg: SupabaseConfig): Promise<MediaItem[]
       date: lg.log_date ?? lg.date ?? '',
       prompt: lg.prompt ?? '',
       note: lg.note ?? '',
+      rating: lg.rating != null ? Number(lg.rating) : null,
     });
   });
   return rows.map((row) => ({

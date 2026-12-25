@@ -25,6 +25,7 @@ export interface MediaLog {
   date: string;
   prompt: string;
   note: string;
+  rating?: number | null;
 }
 
 export interface MediaItem {
@@ -102,6 +103,7 @@ export interface SupabaseLogRow {
   date?: string;
   prompt: string | null;
   note: string | null;
+  rating?: number | null;
 }
 
 export interface CoverSearchResult {

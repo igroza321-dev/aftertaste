@@ -90,6 +90,40 @@ function safeSet(k: string, v: unknown): void {
 
 const uid = (p = 'id'): string => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const todayISO = (): string => new Date().toISOString().slice(0, 10);
+const resolveLogRatings = (
+  logs: MediaLog[],
+  legacyItemRating: number | null,
+): { byLogId: Record<string, number | null>; latest: number | null } => {
+  const ordered = [...(logs || [])]
+    .map((lg, idx) => ({ lg, idx }))
+    .sort((a, b) => {
+      const dc = (a.lg.date || '').localeCompare(b.lg.date || '');
+      if (dc !== 0) return dc;
+      const ic = (a.lg.id || '').localeCompare(b.lg.id || '');
+      return ic !== 0 ? ic : a.idx - b.idx;
+    })
+    .map((x) => x.lg);
+  const byLogId: Record<string, number | null> = {};
+  const anyExplicit = ordered.some((lg) => lg.rating != null);
+  if (!anyExplicit) {
+    ordered.forEach((lg) => {
+      byLogId[lg.id] = legacyItemRating ?? null;
+    });
+    return { byLogId, latest: legacyItemRating ?? null };
+  }
+  let prevRating: number | null = null;
+  for (const lg of ordered) {
+    if (lg.rating != null) {
+      prevRating = Number(lg.rating);
+    }
+    byLogId[lg.id] = prevRating;
+  }
+  return { byLogId, latest: prevRating };
+};
+
+const computeEffectiveRating = (logs: MediaLog[], fallbackRating: number | null): number | null =>
+  resolveLogRatings(logs, fallbackRating).latest;
+
 const countWords = (s: string | undefined): number => (s && s.trim() ? s.trim().split(/\s+/).length : 0);
 const fmtDate = (iso: string): string => {
   if (!iso) return '';
@@ -533,18 +567,22 @@ export default function App() {
     const scoped = items.filter((it) => period === 'all' || (it.logs || []).some((l) => inPeriod(l.date)));
     const repeats = scoped.reduce((s, it) => s + Math.max(0, (it.logs || []).length - 1), 0);
     const inProg = scoped.filter((it) => it.status === 'in_progress').length;
-    const rated = scoped.filter((it) => it.rating != null);
-    const avgRating = rated.length
-      ? (rated.reduce((s, it) => s + Number(it.rating), 0) / rated.length).toFixed(1)
+    const ratedVals = scoped
+      .map((it) => computeEffectiveRating(it.logs || [], it.rating))
+      .filter((r): r is number => r != null);
+    const avgRating = ratedVals.length
+      ? (ratedVals.reduce((s, r) => s + r, 0) / ratedVals.length).toFixed(1)
       : '—';
     const byType = FORMAT_KEYS.map((t) => {
       const list = scoped.filter((it) => it.type === t);
-      const rList = list.filter((it) => it.rating != null);
+      const rVals = list
+        .map((it) => computeEffectiveRating(it.logs || [], it.rating))
+        .filter((r): r is number => r != null);
       return {
         type: t,
         label: FORMATS[t].plural,
         count: list.length,
-        avg: rList.length ? (rList.reduce((s, it) => s + Number(it.rating), 0) / rList.length).toFixed(1) : null,
+        avg: rVals.length ? (rVals.reduce((s, r) => s + r, 0) / rVals.length).toFixed(1) : null,
       };
     });
     const scopedNotes = timelineLogs.filter((lg) => lg.note && lg.note.trim());
@@ -759,12 +797,9 @@ export default function App() {
                   <article key={it.id} className="card" onClick={() => setDetailId(it.id)}>
                     <div style={{ position: 'relative' }}>
                       <Cover item={it} />
-                      {(it.status === 'in_progress' || count > 1) && (
+                      {it.status === 'in_progress' && (
                         <div className="cover-corner">
-                          {it.status === 'in_progress' && (
-                            <span className="mono-tag mono-tag-accent">В процессе</span>
-                          )}
-                          {count > 1 && <span className="mono-tag">×{count}</span>}
+                          <span className="mono-tag mono-tag-accent">В процессе</span>
                         </div>
                       )}
                     </div>
@@ -778,13 +813,21 @@ export default function App() {
                       </div>
                       <div className="card-title-row">
                         <div className="card-title">{it.title}</div>
-                        {it.rating != null && <span className="card-rating">{it.rating}/10</span>}
+                        {(() => { const eff = computeEffectiveRating(it.logs || [], it.rating); return eff != null ? <span className="card-rating">{eff}/10</span> : null; })()}
                       </div>
                       <div className="card-sub-row">
                         <span className="card-sub-creator">{it.creator || FORMATS[it.type]?.label}</span>
-                        <button className="plus-link" onClick={(e) => addRepeat(it.id, e)}>
-                          +1 раз
-                        </button>
+                        <span className="card-sub-actions">
+                          {count > 1 && (
+                            <>
+                              <span className="card-repeat-count">×{count}</span>
+                              <span className="card-repeat-sep">·</span>
+                            </>
+                          )}
+                          <button className="plus-link" onClick={(e) => addRepeat(it.id, e)}>
+                            +1 раз
+                          </button>
+                        </span>
                       </div>
                     </div>
                   </article>
@@ -899,7 +942,7 @@ export default function App() {
                       </span>
                       <span>
                         {fmtDate(n.date)}
-                        {n.item.rating != null ? ` · ${n.item.rating}/10` : ''}
+                        {(() => { const r = resolveLogRatings(n.item.logs || [], n.item.rating).byLogId[n.id]; return r != null ? ` · ${r}/10` : ''; })()}
                       </span>
                     </div>
                     <div className="note-title">{n.item.title}</div>
@@ -1493,7 +1536,7 @@ function AddModal({ apiKeys, onClose, onAdd }: AddModalProps) {
       rating,
       status,
       is_demo: false,
-      logs: [{ id: uid('log'), date: date || todayISO(), prompt: promptObj?.text ?? '', note: note.trim() }],
+      logs: [{ id: uid('log'), date: date || todayISO(), prompt: promptObj?.text ?? '', note: note.trim(), rating }],
       created_at: now,
       updated_at: now,
     });
@@ -1675,20 +1718,63 @@ function DetailModal({ item, onClose, onUpdate, onDelete }: DetailModalProps) {
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayISO());
   const [coverDraft, setCoverDraft] = useState(item.cover_url || '');
+  const [newLogRating, setNewLogRating] = useState<number | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
   const [confirmDelLogId, setConfirmDelLogId] = useState<string | null>(null);
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
+  const [editLogDate, setEditLogDate] = useState('');
+  const [editLogRating, setEditLogRating] = useState<number | null>(null);
+  const [editLogNote, setEditLogNote] = useState('');
 
   const addLog = () => {
+    const nextLogs: MediaLog[] = [
+      ...(item.logs || []),
+      {
+        id: uid('log'),
+        date: date || todayISO(),
+        prompt: promptObj?.text ?? '',
+        note: note.trim(),
+        rating: newLogRating,
+      },
+    ];
     onUpdate({
       ...item,
+      rating: computeEffectiveRating(nextLogs, item.rating),
       updated_at: new Date().toISOString(),
-      logs: [
-        ...(item.logs || []),
-        { id: uid('log'), date: date || todayISO(), prompt: promptObj?.text ?? '', note: note.trim() },
-      ],
+      logs: nextLogs,
     });
     setNote('');
+    setNewLogRating(null);
     setPromptObj(null);
+  };
+
+  const startEditLog = (lg: MediaLog) => {
+    setConfirmDelLogId(null);
+    setEditingLogId(lg.id);
+    setEditLogDate(lg.date || todayISO());
+    setEditLogRating(lg.rating ?? null);
+    setEditLogNote(lg.note || '');
+  };
+
+  const saveEditLog = (lgId: string) => {
+    const nextLogs = (item.logs || []).map((x) =>
+      x.id === lgId
+        ? {
+            ...x,
+            date: editLogDate || x.date,
+            rating: editLogRating,
+            note: editLogNote.trim(),
+          }
+        : x,
+    );
+    const hasExplicitLogRatings = nextLogs.some((x) => x.rating !== undefined);
+    onUpdate({
+      ...item,
+      rating: computeEffectiveRating(nextLogs, hasExplicitLogRatings ? null : item.rating),
+      updated_at: new Date().toISOString(),
+      logs: nextLogs,
+    });
+    setEditingLogId(null);
   };
 
   return (
@@ -1720,22 +1806,14 @@ function DetailModal({ item, onClose, onUpdate, onDelete }: DetailModalProps) {
               </button>
             </div>
           </div>
-          <div className="field">
-            <label>Оценка 1–10</label>
-            <div className="rating-strip">
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                <button
-                  key={n}
-                  className={`rate-btn ${item.rating === n ? 'active' : ''}`}
-                  onClick={() =>
-                    onUpdate({ ...item, rating: item.rating === n ? null : n, updated_at: new Date().toISOString() })
-                  }
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
+          {(() => {
+            const eff = computeEffectiveRating(item.logs || [], item.rating);
+            return eff != null ? (
+              <div className="small" style={{ marginTop: 4 }}>
+                Текущая оценка: <span style={{ color: 'var(--text)' }}>{eff}/10</span>
+              </div>
+            ) : null;
+          })()}
         </div>
       </div>
 
@@ -1789,6 +1867,18 @@ function DetailModal({ item, onClose, onUpdate, onDelete }: DetailModalProps) {
             +1 раз
           </button>
         </div>
+        <div className="rating-strip" style={{ marginBottom: 6 }}>
+          {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`rate-btn ${newLogRating === n ? 'active' : ''}`}
+              onClick={() => setNewLogRating(newLogRating === n ? null : n)}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
         <textarea
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -1798,53 +1888,112 @@ function DetailModal({ item, onClose, onUpdate, onDelete }: DetailModalProps) {
 
       <div className="field">
         <label>История ({(item.logs || []).length})</label>
-        {[...(item.logs || [])].reverse().map((lg) => (
-          <div key={lg.id} className="log-item">
-            <div className="log-head">
-              <span>{fmtDate(lg.date)}</span>
-              {(item.logs || []).length > 1 &&
-                (confirmDelLogId === lg.id ? (
-                  <span style={{ display: 'inline-flex', gap: 10 }}>
-                    <button
-                      className="small"
-                      style={{ color: 'var(--danger)' }}
-                      onClick={() => {
-                        onUpdate({
-                          ...item,
-                          logs: item.logs.filter((x) => x.id !== lg.id),
-                          updated_at: new Date().toISOString(),
-                        });
-                        setConfirmDelLogId(null);
-                      }}
-                    >
-                      Точно удалить
+        {(() => {
+          const resolvedRatings = resolveLogRatings(item.logs || [], item.rating);
+          return [...(item.logs || [])].reverse().map((lg) => {
+            const shownRating = resolvedRatings.byLogId[lg.id];
+          const isEditing = editingLogId === lg.id;
+          return (
+            <div key={lg.id} className="log-item">
+              <div className="log-head">
+                <span>
+                  {fmtDate(lg.date)}
+                  {shownRating != null ? ` · ${shownRating}/10` : ''}
+                </span>
+                <span style={{ display: 'inline-flex', gap: 10 }}>
+                  {!isEditing && (
+                    <button className="small" onClick={() => startEditLog(lg)}>
+                      Изм.
                     </button>
-                    <button className="small" onClick={() => setConfirmDelLogId(null)}>
+                  )}
+                  {(item.logs || []).length > 1 &&
+                    (confirmDelLogId === lg.id ? (
+                      <>
+                        <button
+                          className="small"
+                          style={{ color: 'var(--danger)' }}
+                          onClick={() => {
+                            const nextLogs = item.logs.filter((x) => x.id !== lg.id);
+                            onUpdate({
+                              ...item,
+                              rating: computeEffectiveRating(nextLogs, nextLogs.length ? item.rating : null),
+                              logs: nextLogs,
+                              updated_at: new Date().toISOString(),
+                            });
+                            setConfirmDelLogId(null);
+                          }}
+                        >
+                          Точно удалить
+                        </button>
+                        <button className="small" onClick={() => setConfirmDelLogId(null)}>
+                          Отмена
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="small"
+                        style={{ color: 'var(--danger)' }}
+                        onClick={() => {
+                          setEditingLogId(null);
+                          setConfirmDelLogId(lg.id);
+                        }}
+                      >
+                        Удалить
+                      </button>
+                    ))}
+                </span>
+              </div>
+              {isEditing ? (
+                <div className="log-edit-box">
+                  <input
+                    type="date"
+                    value={editLogDate}
+                    onChange={(e) => setEditLogDate(e.target.value)}
+                  />
+                  <div className="rating-strip">
+                    {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`rate-btn ${editLogRating === n ? 'active' : ''}`}
+                        onClick={() => setEditLogRating(editLogRating === n ? null : n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={editLogNote}
+                    onChange={(e) => setEditLogNote(e.target.value)}
+                    placeholder="Текст заметки..."
+                  />
+                  <div className="log-edit-actions">
+                    <button className="btn btn-ghost btn-sm" onClick={() => setEditingLogId(null)}>
                       Отмена
                     </button>
-                  </span>
-                ) : (
-                  <button
-                    className="small"
-                    style={{ color: 'var(--danger)' }}
-                    onClick={() => setConfirmDelLogId(lg.id)}
-                  >
-                    Удалить
-                  </button>
-                ))}
+                    <button className="btn btn-primary btn-sm" onClick={() => saveEditLog(lg.id)}>
+                      Сохранить
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {lg.prompt && (
+                    <div className="small" style={{ marginBottom: 4 }}>
+                      — {lg.prompt}
+                    </div>
+                  )}
+                  {lg.note ? (
+                    <div style={{ fontSize: 14, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{lg.note}</div>
+                  ) : (
+                    <div className="small">без заметки</div>
+                  )}
+                </>
+              )}
             </div>
-            {lg.prompt && (
-              <div className="small" style={{ marginBottom: 4 }}>
-                — {lg.prompt}
-              </div>
-            )}
-            {lg.note ? (
-              <div style={{ fontSize: 14, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{lg.note}</div>
-            ) : (
-              <div className="small">без заметки</div>
-            )}
-          </div>
-        ))}
+          );
+          });
+        })()}
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 18 }}>

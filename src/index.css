@@ -765,13 +765,38 @@ select { background: var(--surface); cursor: pointer; }
 }
 .modal-lg { max-width: 660px; }
 .modal-head {
+  position: sticky;
+  top: -24px;
+  z-index: 12;
+  background: var(--surface);
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 12px;
-  padding-bottom: 14px;
-  margin-bottom: 18px;
+  padding: 24px 0 14px;
+  margin: -24px 0 18px;
   border-bottom: 1px solid var(--border);
+}
+.modal-head .btn-icon {
+  flex-shrink: 0;
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface);
+}
+.modal-head .btn-icon:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.log-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.log-edit-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }
 .modal-title {
   font-family: var(--font-serif);
@@ -1285,4 +1310,24 @@ select { background: var(--surface); cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.card-sub-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.card-repeat-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+.card-repeat-sep {
+  color: var(--text-dim);
+  opacity: 0.6;
 }

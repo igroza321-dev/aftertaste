@@ -22,6 +22,7 @@ create table if not exists public.media_logs (
   log_date date not null,
   note text not null default '',
   prompt text not null default '',
+  rating integer check (rating is null or (rating >= 1 and rating <= 10)),
   created_at timestamptz not null default now()
 );
 
@@ -62,5 +63,7 @@ create policy "media_logs_delete_own" on public.media_logs
 
 grant select, insert, update, delete on table public.media_items to authenticated;
 grant select, insert, update, delete on table public.media_logs to authenticated;
+
+alter table public.media_logs add column if not exists rating integer check (rating is null or (rating >= 1 and rating <= 10));
 
 notify pgrst, 'reload schema';
